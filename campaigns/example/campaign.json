@@ -1,0 +1,39 @@
+{
+  "name": "example",
+  "offer": "Done-for-you LinkedIn outbound for B2B agencies: we run extra sending profiles so they book more calls without risking the founder's account.",
+  "senders": ["Freddie"],
+  "default_segment": "everyone-else",
+  "segments": [
+    {
+      "id": "agency-founders",
+      "match": { "title": ["founder", "owner", "ceo", "managing director"], "industry": ["marketing", "advertising", "agency"] },
+      "sequence": [
+        { "type": "connect", "note": "Hi {first_name}, I work with a few {agencies|agency owners} on outbound. Would be good to connect." },
+        { "type": "message", "delay_days": 1, "text": "Thanks for connecting {first_name}. Quick one: is outbound at {company} run off your own LinkedIn right now, or do you have a team on it?" },
+        { "type": "message", "delay_days": 3, "text": "Asking because most agency founders we talk to are capped by one profile's weekly limits. We run extra sending profiles so that cap stops mattering. Worth a 15 min chat?" },
+        { "type": "message", "delay_days": 5, "text": "Last one from me {first_name}. If outbound volume is ever the bottleneck, happy to show you how others are doing it. No worries either way." }
+      ],
+      "on_reply": {
+        "mode": "draft",
+        "guidance": "Goal is a 15 minute call. If they are interested, ask what day suits them this week. If they ask what it costs, say it depends on how many profiles they need and that is easiest to cover on the call. Anything else, hand over to me.",
+        "examples": ["Makes sense. Would Thursday or Friday work for a quick 15 mins?"]
+      }
+    },
+    {
+      "id": "sales-leaders",
+      "match": { "title": ["head of sales", "vp sales", "sales director", "cro", "head of growth"] },
+      "sequence": [
+        { "type": "connect", "note": "" },
+        { "type": "message", "delay_days": 2, "text": "Hi {first_name}, thanks for connecting. Curious how {company} handles LinkedIn outbound at the moment?" }
+      ],
+      "on_reply": { "mode": "notify" }
+    },
+    {
+      "id": "everyone-else",
+      "sequence": [
+        { "type": "connect", "note": "Hi {first_name}, came across your profile and thought it'd be good to connect." }
+      ],
+      "on_reply": { "mode": "notify" }
+    }
+  ]
+}

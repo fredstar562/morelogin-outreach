@@ -1,0 +1,19 @@
+{
+  "name": "morelogin-outreach",
+  "version": "0.1.0",
+  "private": true,
+  "description": "LinkedIn outreach sequences across MoreLogin profiles, with reply detection and notifications",
+  "bin": { "outreach": "src/cli.js" },
+  "scripts": {
+    "profiles": "node --no-warnings src/cli.js profiles",
+    "import": "node --no-warnings src/cli.js import",
+    "plan": "node --no-warnings src/cli.js plan",
+    "test:live": "node --no-warnings src/cli.js test",
+    "run": "node --no-warnings src/cli.js run",
+    "inbox": "node --no-warnings src/cli.js inbox",
+    "status": "node --no-warnings src/cli.js status",
+    "start": "node --no-warnings src/cli.js daemon"
+  },
+  "engines": { "node": ">=22.5" },
+  "dependencies": { "playwright-core": "^1.50.0" }
+}

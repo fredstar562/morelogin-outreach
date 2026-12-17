@@ -1,0 +1,8 @@
+node_modules
+.env
+data/
+log/
+replies.md
+campaigns/*/
+!campaigns/example/
+.DS_Store
