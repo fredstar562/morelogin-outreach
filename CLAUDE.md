@@ -57,6 +57,6 @@ Then:
 - Never raise limits past what the user approved. Never message anyone outside an imported campaign.
 - Messages must not invent facts, results, clients, prices or urgency. No em dashes.
 - Don't commit lead lists, `data/`, `log/`, `replies.md` or `.env` (all gitignored).
-- Persona or team accounts (for example the Bambo X profiles) must say who they work with when they pitch
-  ("I work with linkedpartner"). Never pose as a happy customer, never write fake testimonials.
+- Persona or team accounts must say who they work with when they pitch
+  ("I work with <company>"). Never pose as a happy customer, never write fake testimonials.
 - X (x.com) DMs need an X Chat passcode set on each account by the owner. Never create or change one yourself.

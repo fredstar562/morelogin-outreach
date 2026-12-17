@@ -34,7 +34,7 @@ While the MoreLogin app is open and logged in, it serves a local API at `http://
 
 ```bash
 curl -s -X POST http://127.0.0.1:40000/api/env/page -H 'Content-Type: application/json' -d '{"pageNo":1,"pageSize":20}'
-curl -s -X POST http://127.0.0.1:40000/api/env/status -H 'Content-Type: application/json' -d '{"envId":"2090463734710996992"}'
+curl -s -X POST http://127.0.0.1:40000/api/env/status -H 'Content-Type: application/json' -d '{"envId":"<profile-id>"}'
 ```
 
 Once a profile is running, its `debugPort` is a Chrome DevTools Protocol endpoint. The code attaches with

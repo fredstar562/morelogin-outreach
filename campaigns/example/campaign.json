@@ -1,7 +1,7 @@
 {
   "name": "example",
   "offer": "Done-for-you LinkedIn outbound for B2B agencies: we run extra sending profiles so they book more calls without risking the founder's account.",
-  "senders": ["Freddie"],
+  "senders": ["My LinkedIn profile"],
   "default_segment": "everyone-else",
   "segments": [
     {
