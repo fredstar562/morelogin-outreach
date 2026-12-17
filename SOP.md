@@ -1,183 +1,220 @@
-# SOP: LinkedIn outreach through MoreLogin
+# SOP: LinkedIn campaigns through MoreLogin
 
-How to run cold LinkedIn outreach from one or more MoreLogin profiles, segment lead lists, run a
-connect + message sequence, and get told every time someone replies.
+A LinkedIn automation tool your whole team runs from Claude Code. It sends **connection** or **InMail** campaigns
+from MoreLogin profiles in the background, behaves like a person, stays inside each account's limits, rotates
+InMails across Sales Navigator contracts, answers or drafts replies from your Conversation Flow, and keeps a
+Campaign sheet and a Tracking sheet in Google Sheets.
 
-The quickest way is to open this folder in Claude Code and type `/outreach`. The agent asks for everything below
-and does the setup for you. This document is what it follows, and what you follow if you run it by hand.
+The easy way: open this folder in Claude Code and type `/outreach`. The agent asks for everything below and does
+the setup. `/outreach-status` and `/outreach-replies` check in later. This document is what the agent follows.
 
 ---
 
-## 1. One-time setup
+## 1. One-time setup (per computer)
 
 | Step | What to do |
 |---|---|
-| 1 | Install Node 22.5 or newer (`node -v`). |
-| 2 | `git clone` this repo, then `npm install`. |
-| 3 | Open the MoreLogin desktop app and log in. It must stay open while outreach runs. |
-| 4 | In each MoreLogin profile you'll send from, open LinkedIn **yourself** and sign in. The system never logs in. |
-| 5 | `npm run profiles` should list your MoreLogin profiles. If it says 401, MoreLogin isn't logged in. |
-| 6 | Optional phone alerts: `cp .env.example .env` and fill in Slack, Telegram or ntfy. |
-| 7 | Optional auto replies: install Claude Code and log in (`claude` on the PATH). |
+| 1 | Install Node 22.5+ and Claude Code. |
+| 2 | `git clone https://github.com/fredstar562/morelogin-outreach && cd morelogin-outreach && ./setup.sh` |
+| 3 | MoreLogin desktop app open and logged in. It must stay open while campaigns run. |
+| 4 | Every sending profile: open LinkedIn in that MoreLogin profile **yourself** and sign in. The tool never logs in. |
+| 5 | `.env`: add `ANTHROPIC_API_KEY` (cheap, fast replies). Optional: Google service account, Slack / Telegram / ntfy. |
+| 6 | `claude` in the folder, then `/outreach`. |
 
-## 2. The MoreLogin Local API
+## 2. Cost
 
-While the MoreLogin app is open and logged in, it serves a local API at `http://127.0.0.1:40000`. Every call is a
-`POST` with a JSON body. A successful response looks like `{ "code": 0, "data": ... }`.
-
-| Endpoint | Body | Returns | Used for |
-|---|---|---|---|
-| `/api/env/page` | `{ "pageNo": 1, "pageSize": 100 }` | `dataList[]` with `id`, `envName`, `groupName` | Listing profiles (`npm run profiles`) |
-| `/api/env/status` | `{ "envId": "<id>" }` | `localStatus` (`running`/`stopped`), `debugPort` | Is the profile open, and on which port |
-| `/api/env/start` | `{ "envId": "<id>" }` | `debugPort` | Opening a profile |
-| `/api/env/close` | `{ "envId": "<id>" }` | | Closing a profile we opened |
-
-```bash
-curl -s -X POST http://127.0.0.1:40000/api/env/page -H 'Content-Type: application/json' -d '{"pageNo":1,"pageSize":20}'
-curl -s -X POST http://127.0.0.1:40000/api/env/status -H 'Content-Type: application/json' -d '{"envId":"<profile-id>"}'
-```
-
-Once a profile is running, its `debugPort` is a Chrome DevTools Protocol endpoint. The code attaches with
-Playwright (`chromium.connectOverCDP('http://127.0.0.1:<port>')`). It then opens its **own window, minimised**, so
-it never steals focus or touches the tabs you have open. It closes only that window when done, and closes the
-profile only if it opened it.
-
-Notes:
-- `debugPort` changes every time a profile starts. Always read it from `/api/env/status`, never hard-code it.
-- A 401 means the MoreLogin app is logged out. "Kernel does not exist" (Linux client) means the profile has never
-  been started from the app UI. Press Start once by hand.
-- Each open profile uses about 700 MB of RAM. Senders are processed one at a time.
-
-## 3. Campaign files
-
-A campaign is a folder `campaigns/<name>/` with a `campaign.json` and one or more lead CSVs.
-Campaign folders are gitignored apart from `example/`.
-
-### Lead CSV
-Any export works (Sales Nav via a scraper, Apollo, Clay, PhantomBuster, a sheet). Recognised columns (case and
-spacing don't matter):
-
-| Field | Accepted column names |
+| What | Cost |
 |---|---|
-| Profile URL (required) | `profile_url`, `linkedin_url`, `linkedin`, `linkedin_profile`, `person_linkedin_url`, `url` |
-| Name | `name`, `full_name`, or `first_name` + `last_name` |
-| Company | `company`, `company_name`, `organization`, `current_company` |
-| Title | `title`, `job_title`, `headline`, `position` |
-| Location | `location`, `city`, `country`, `region` (used to guess the lead's timezone) |
-| Industry | `industry`, `company_industry` |
-| Segment (optional) | `segment`: overrides the match rules |
+| Sending, follow-ups, inbox checks, sheet updates | $0: plain code, no AI |
+| Reading + answering a reply (Haiku 4.5 via API key) | about 1 to 3 cents each |
+| One account for 30 days (about 50 replies) | about $1 to $3 |
 
-Every other column is kept and can be used as a `{placeholder}` in messages. The URL must be a public
-`linkedin.com/in/...` URL. Sales Nav `/sales/lead/` URLs are skipped.
+`npm run cost` shows the real spend per account (every AI call is logged). Without an API key the tool falls back
+to `claude -p`, which works but is slower and several times more expensive per reply (it also sends Claude
+Code's own instructions); in testing it cost about 7 cents a reply.
 
-### campaign.json
+## 3. How a pass works
+
+The daemon (`npm run service -- install`) wakes every ~20 minutes (randomised), and for each sending profile, in
+random order (sometimes one sits a pass out):
+
+1. Opens the profile **headless** through the MoreLogin Local API (nothing appears on screen) and attaches over CDP.
+2. Checks it is signed in (session cookie). Logged out or any checkpoint: the profile is paused and you're notified.
+3. Sometimes scrolls the feed for half a minute first, like a person opening LinkedIn.
+4. Reads the LinkedIn inbox for replies from campaign leads only (other threads are never opened).
+5. **InMail campaigns:** for each Sales Navigator contract on the seat (most credits first): switch to it on
+   `/sales/contract-chooser`, read its credits on `/sales/settings`, read its Sales Nav inbox, then send due InMails
+   and follow-ups from that contract until its daily number or its credits run out, then move to the next contract.
+6. **Connection campaigns:** checks who accepted, sends due connection requests and messages.
+7. Updates the Tracking sheet (and CSVs) after the pass. Pulls the Campaign sheet first, so edits there apply.
+
+Steps only go out Monday to Friday, 9am to 6pm in the **lead's** timezone (guessed from location). Replies are
+read any time.
+
+## 4. Limits (what each account may do)
+
+Each profile has a **stage**, taken from (first match wins):
+1. the **Accounts** tab of the Campaign sheet ("Stage override"),
+2. a `stage:<name>` tag in the profile's MoreLogin note,
+3. the last stage word in the MoreLogin note: `New Profile / Optimise / To Verify / Needs Connections` = warmup,
+   `Monitoring` = monitoring, `Active / Sending` = active, `Paused / Restricted` = paused,
+4. otherwise `DEFAULT_STAGE` (monitoring).
+
+| Stage | Connects/day | Connects/week | Messages/day | InMails/day per contract |
+|---|---|---|---|---|
+| warmup | 5, +1 per day since first seen, max 15 | 50 | 10 | 3 |
+| monitoring | 10 | 70 | 25 | 10 |
+| active | 20 | 100 | 40 | 20 |
+| paused | 0 | 0 | 0 | 0 |
+
+On top of that (all in `config.json`):
+- Daily numbers wobble by ±20% (seeded per day and profile), and about 1 day in 12 is a quiet day (30%).
+- Connects stop when pending invites pass 700 (withdraw old ones), and for 7 days after LinkedIn shows the weekly limit.
+- InMails stop on a contract when its credits hit 0. Credits come back when LinkedIn refunds answered InMails.
+- 1 to 3 minutes between actions, at most 12 actions per profile per pass, human typing speed, never pasted.
+- Per-account overrides (Connects/day, Messages/day, InMails/day, Active yes/no) on the Accounts tab.
+
+`npm run status -- <campaign>` shows each profile's stage and what is left today. `npm run seats -- <campaign>`
+re-reads logins, contracts, credits and pending invites (read-only).
+
+## 5. Campaign types
+
+### Connections
+`connect` (note optional, max 300 characters) then `message` steps, each `delay_days` after the previous one (the
+first message counts from acceptance). Requests not accepted in 21 days are dropped.
+
+### InMails (Sales Navigator)
+- Step 1 is `inmail` (subject + text, or A/B `variants`). It costs a credit unless the lead has an Open Profile.
+- `also_connect: true` sends a connection request right after the InMail. Once they accept, follow-ups go as free
+  LinkedIn messages.
+- Later steps are `follow_up` with `day` (days after the InMail). A follow-up only goes if it is **free** (Open
+  Profile, accepted connection, or a thread that is already open). If it would cost a credit it is skipped, unless
+  the step has `"paid": true`.
+- Profiles with several Sales Nav contracts: every contract is its own sender. Leads are split by contract at import,
+  and each lead stays on the contract that sent its first InMail, so the thread and follow-ups stay together.
+
+## 6. The two Google Sheets
+
+**Campaign sheet** (people edit it; the daemon reads it every pass):
+
+| Tab | Holds |
+|---|---|
+| Campaign | name, type, offer, goal, booking link, sender group |
+| Segments | segment, who, match rule, reply mode, extra guidance, lead count |
+| Messages | segment, step, variant (A/B), type, day, subject, message, uses credit, also connect |
+| Conversation Flow | case id, when they say, reply to send (segment `*` = all segments) |
+| Lead Lists | segment, source, count, notes |
+| Accounts | profile, stage override, daily overrides, active yes/no, MoreLogin note |
+| Profile Checklist | one row per profile, ☐/✅ per item (banner, photo, headline, ...) |
+
+**Tracking sheet** (the engine writes it; add your own columns to the right, they are kept):
+
+| Tab | Holds |
+|---|---|
+| Positive Replies | received, account, license, prospect, LinkedIn URL, reply, case, thread link, segment, version |
+| Leads | every lead: status, step, next action, account, license, version, last sent, replied, case |
+| Daily Log | per day, account and license: connects, accepted, InMails, free messages, replies, positives |
+| Accounts | stage, today's numbers, credits, pending invites, logged in, paused, AI cost (30 days) |
+| Booked | you add booked calls here; those leads stop getting follow-ups |
+| Do Not Contact | opt-outs land here; add anyone you want excluded |
+
+Setup: create a Google Cloud service account, make a JSON key, put its path in `GOOGLE_SERVICE_ACCOUNT_FILE`, and
+share a Drive folder (best: in a Shared Drive) with the service account's email as Editor
+(`GOOGLE_DRIVE_FOLDER_ID`). Then `npm run sheets -- init <campaign>`. You can also create the two sheets yourself,
+share them with that email and run `sheets init <campaign> <campaign-sheet-url> <tracking-sheet-url>`.
+Without Google set up, `npm run sheets -- csv <campaign>` writes every tab as CSV in `campaigns/<name>/sheets/`.
+
+## 7. Replies
+
+Every reply from a campaign lead:
+1. is matched to the lead (Sales Nav lead id, profile slug or name),
+2. is read by the AI against the segment's **Conversation Flow**, picking one case (positive, price, send info,
+   not now, ...) and flagging positives,
+3. is handled per segment `on_reply.mode`: `notify` (tell me), `draft` (tell me + the scripted answer), `auto`
+   (send the scripted answer after 1 to 3 minutes; anything the flow doesn't cover is only notified),
+4. triggers a notification (macOS + `replies.md`, plus Slack / Telegram / ntfy if set), and lands in the Tracking
+   sheet. Positive replies are listed on **Positive Replies**,
+5. is put back to **unread** in Sales Nav unless it was auto-answered, so the team sees where to respond.
+
+"Not interested", "remove me" and similar become do-not-contact. Nothing that isn't in the flow or the offer is
+ever said.
+
+## 8. Commands
+
+| Command | Does |
+|---|---|
+| `npm run profiles -- [group]` | MoreLogin profiles with their stage and note |
+| `npm run seats -- <campaign>` / `-- --group "<group>"` | live read-only scan: login, contracts, credits, pending invites |
+| `npm run import -- <campaign>` | load the campaign's CSVs (split across profiles / contracts) |
+| `npm run plan -- <campaign> [n]` | preview exact messages, versions and credit needs |
+| `npm run test:live -- <campaign>` | live read-only checks incl. the InMail composer (opened and closed, nothing typed) |
+| `npm run run -- <campaign> --dry [--now]` | full pass without sending (`--now` ignores office hours) |
+| `npm run run -- <campaign> [--only A,B]` | one real pass |
+| `npm run service -- install <campaign>` | run in the background (launchd), survives restarts |
+| `npm run service -- uninstall` / `status` | stop / check |
+| `npm run status -- <campaign>` | funnel, today's limits per profile, latest replies |
+| `npm run replies -- <campaign>` | positive replies table + CSV |
+| `npm run cost -- [days]` | AI spend per account |
+| `npm run sheets -- init/push/pull/csv <campaign>` | Google Sheets |
+| `npm run sn-replies -- "<group>"` | one-off: read every unread Sales Nav reply on a group, contract by contract, put them back to unread |
+| `npm test` | offline checks |
+
+## 9. campaign.json
+
 ```jsonc
 {
-  "name": "q1-agencies",
-  "offer": "One line on what you're offering (the reply writer reads this)",
-  "senders": ["Profile 1", "Profile 2"],        // MoreLogin profile names or ids; leads are split round-robin
-  "default_segment": "everyone-else",         // where leads matching no rule go (omit to skip them)
-  "segments": [
-    {
-      "id": "agency-founders",
-      "match": { "title": ["founder", "owner"], "industry": ["marketing"] },  // substring, any-of per field, all fields
-      "sequence": [
-        { "type": "connect", "note": "Hi {first_name}, ..." },             // note optional, max 300 chars
-        { "type": "message", "delay_days": 1, "text": "Thanks for connecting {first_name} ..." },  // days after acceptance
-        { "type": "message", "delay_days": 3, "text": "{Quick|Short} follow up ..." }             // days after previous message
-      ],
-      "on_reply": {
-        "mode": "notify | draft | auto",
-        "guidance": "What to say, the goal, what to say about price, what must come to me",
-        "examples": ["Would Thursday or Friday work for 15 mins?"]
-      }
-    }
-  ]
+  "name": "nonprofit-eds",
+  "type": "inmail",                          // or "connections"
+  "offer": "One line on what you offer (the reply AI reads it)",
+  "goal": "a reply, then a 30 minute call",
+  "booking_link": "https://cal.com/you/30min",
+  "sender_group": "My Sales Nav group",       // every MoreLogin profile in this group (or "senders": [names])
+  "default_segment": "everyone",
+  "flow": [ { "id": "positive", "when": "they reply interested", "reply": "Glad that landed, {first_name}..." } ],
+  "segments": [{
+    "id": "everyone",
+    "match": { "title": ["executive director"] },          // optional; a `segment` CSV column overrides it
+    "sequence": [
+      { "type": "inmail", "also_connect": true, "variants": [
+        { "label": "A", "subject": "Funders who fit {company|your work}", "text": "Hi {first_name}, ..." },
+        { "label": "B", "subject": "Your board and your target funders", "text": "Hi {first_name}, ..." } ] },
+      { "type": "follow_up", "day": 3, "text": "..." },
+      { "type": "follow_up", "day": 13, "paid": true, "text": "..." }
+    ],
+    "on_reply": { "mode": "draft", "guidance": "optional extra rules" }
+  }],
+  "accounts": { "Profile name": { "stage": "warmup", "inmails": 5, "active": true } },
+  "profile_checklist": ["Banner", "Photo", "Headline"],
+  "sheets": { "campaign": "<sheet id>", "tracking": "<sheet id>" }   // written by `sheets init`
 }
 ```
+Placeholders: `{first_name}`, `{company}`, `{title}`, any CSV column, `{company|fallback}`, `{a|b|c}` spintax.
+Lead CSV columns: a profile URL (`linkedin_url`, `profile_url`, ...; InMail campaigns also take Sales Nav
+`/sales/lead/` URLs), name or first/last name, company, title, location, optional `segment`.
 
-Template rules: `{first_name}`, `{name}`, `{company}`, `{title}`, `{location}` or any CSV column; `{first_name|there}`
-gives a fallback; `{a|b|c}` picks one at random. A lead with an empty placeholder and no fallback is skipped, not
-sent a broken message.
+## 10. MoreLogin Local API
 
-A sequence can start with a `message` instead of `connect`. Then it only works for leads who are already
-1st-degree connections; the others are skipped.
+The MoreLogin app serves `http://127.0.0.1:40000` while logged in. Every call is a `POST` with JSON and returns
+`{ "code": 0, "data": ... }`.
 
-## 4. Running a campaign
+| Endpoint | Body | Used for |
+|---|---|---|
+| `/api/env/page` | `{ "pageNo": 1, "pageSize": 100 }` | profiles: `id`, `envName`, `groupName`, `envRemark` (the note) |
+| `/api/env/status` | `{ "envId": "<id>" }` | `localStatus`, `debugPort` |
+| `/api/env/start` | `{ "envId": "<id>", "isHeadless": true }` | open a profile without a window |
+| `/api/env/close` | `{ "envId": "<id>" }` | close a profile we opened |
 
-```bash
-npm run import -- q1-agencies          # load the CSVs, assign segments + senders (safe to re-run; dupes ignored)
-npm run plan -- q1-agencies 2          # preview counts and the exact messages for 2 leads per segment
-npm run test:live -- q1-agencies       # live, read-only: MoreLogin, LinkedIn login, inbox, a lead profile, a test alert
-npm run run -- q1-agencies --dry    # walks real profiles, decides everything, sends nothing
-npm run run -- q1-agencies             # one real pass
-nohup npm start -- q1-agencies >> log/daemon.out 2>&1 &   # keep going: a pass every ~15 min
-npm run status -- q1-agencies          # funnel per segment + latest replies
-pkill -f "src/cli.js daemon"           # stop
-```
+`debugPort` changes on every start and can be stale for a stopped profile: the code only trusts a port that
+answers. Code 19123 "Environment locked" = the profile is open on another computer. Each open profile uses about
+700 MB of RAM; profiles are worked one at a time.
 
-What one pass does for each sender profile, in this order:
-1. **Replies.** Opens the unread inbox. Unread threads from campaign leads are opened and read. Threads from
-   anyone else are left unread. Each new reply stops that lead's sequence, then runs the segment's reply mode and
-   sends you a notification.
-2. **Accepted invites.** Checks "recent connections" (one page load). Accepted leads move to `connected`, and
-   their first message is scheduled `delay_days` later.
-3. **Due steps.** Sends invites and messages that are due. Each lead gets them only inside the send hours in their
-   own timezone. Every action is spaced 60 to 180 s apart, typed with human-paced keystrokes, and counted against
-   the profile's daily limits. Before every message, it re-reads the conversation; if they already replied, it
-   doesn't send and treats it as a reply.
-
-Lead states: `queued` → `invited` → `connected` → `done` (sequence finished), or `replied`, `do_not_contact`,
-`skipped` (bad data), `failed` (see the `error` column). Invites not accepted after 21 days end as `done`.
-
-## 5. Replies and notifications
-
-Every reply from a campaign lead triggers a notification, whatever the mode:
-- macOS banner with a sound (always)
-- appended to `replies.md` (always)
-- Slack, Telegram and/or ntfy if set in `.env`
-
-| Mode | What happens |
-|---|---|
-| `notify` | You get the reply text and a link to their profile. You answer yourself. |
-| `draft` | Same, plus a suggested reply written from your `guidance`. Nothing is sent. |
-| `auto` | If the guidance clearly covers it, the reply is sent after 1 to 3 min and you're told what was sent. Questions the guidance doesn't cover, objections, hostility or anything unclear come to you instead. |
-
-"Not interested", "unsubscribe", "stop messaging me" and similar always mark the lead `do_not_contact`. They are
-never auto-answered. Drafts and auto replies use the Claude CLI (`claude -p`), and they are told never to invent
-facts, prices, results or promises.
-
-Note: reply detection reads **unread** threads. If you open a reply on your phone first, that pass won't see it.
-The next sequence step for that lead still won't go out, because each message re-checks the thread first.
-
-## 6. Safety rules (enforced in code)
-
-- Never logs in, never types passwords. Any login page, checkpoint, captcha or "unusual activity" screen stops that
-  profile for the pass and notifies you.
-- LinkedIn's weekly invitation limit stops invites on that profile and notifies you.
-- Default limits per profile per day: 20 invites, 40 messages, 15 actions per pass. Set in `config.json`.
-- Sends only Mon to Fri, 9am to 6pm in the lead's timezone (guessed from location; default `America/New_York`).
-- Never sends the same message twice in a row and never messages someone who has replied. Never messages anyone not
-  in a campaign.
-
-Recommended ramp for a new or quiet profile: 5 to 10 invites a day in week 1, 15 in week 2, then 20.
-Keep an acceptance rate above 30%. If it drops, tighten the segment or improve the note.
-
-## 7. Daily routine (5 minutes)
-
-1. Check notifications / `replies.md` and answer anything in `notify` or `draft` mode.
-2. `npm run status -- <campaign>`: look at acceptance rate, `failed` and `skipped` counts.
-3. If a profile paused on a security screen, open it in MoreLogin and clear it yourself, then the next pass resumes.
-4. Weekly: withdraw old pending invites in LinkedIn (My Network → Manage → Sent) to keep the pending count low.
-
-## 8. Troubleshooting
+## 11. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `MoreLogin is not reachable` / 401 | Open MoreLogin and log in. |
-| `test` FAIL "did not load the signed-in navigation" | Open that profile in MoreLogin and sign in to LinkedIn by hand. |
-| Leads `skipped` with `missing {x}` | The CSV column is empty for them: add a fallback `{x|...}` or fill the data, then reset them in `data/outreach.db`. |
-| `no Connect button on the profile` | They only allow Follow, or they're out of network. Expected for a few %. |
-| `LinkedIn asks for their email to connect` | Their privacy setting needs an email. Skipped. |
-| Nothing sends | Outside send hours / weekend in the leads' timezones, or the daily limit is hit (`status`). |
-| LinkedIn changed its layout | Selectors live in `src/linkedin.js`. Run `test` to see what fails. |
+| `NEEDS A HUMAN: login page` / "logged out" | Open that MoreLogin profile, sign in to LinkedIn (and Sales Nav) by hand. The profile un-pauses after a day, or clear `paused_until` with `seats`. |
+| `no Sales Navigator` | That seat has no Sales Nav licence. It can only run connection campaigns. |
+| Nothing sends | Outside 9 to 6 in the lead's timezone, a quiet day, limits used up (`status`), or the profile is paused. |
+| `open elsewhere (locked)` | The profile is open on another machine or in the MoreLogin window. Close it there. |
+| Replies slow / `claude` timeouts | Add `ANTHROPIC_API_KEY` to `.env`. |
+| LinkedIn changed a page | Run `test:live` and `run --dry --now`; the log names the step that failed. Selectors live in `src/linkedin.js` and `src/salesnav.js`. |

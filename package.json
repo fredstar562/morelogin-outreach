@@ -1,19 +1,33 @@
 {
   "name": "morelogin-outreach",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "LinkedIn outreach sequences across MoreLogin profiles, with reply detection and notifications",
-  "bin": { "outreach": "src/cli.js" },
+  "description": "LinkedIn connection and InMail campaigns across MoreLogin profiles: headless, human-paced, account-aware limits, Sales Nav contract rotation, AI replies from your conversation flow, Google Sheets tracking",
+  "bin": {
+    "outreach": "src/cli.js"
+  },
   "scripts": {
+    "setup": "./setup.sh",
     "profiles": "node --no-warnings src/cli.js profiles",
+    "seats": "node --no-warnings src/cli.js seats",
     "import": "node --no-warnings src/cli.js import",
     "plan": "node --no-warnings src/cli.js plan",
     "test:live": "node --no-warnings src/cli.js test",
     "run": "node --no-warnings src/cli.js run",
     "inbox": "node --no-warnings src/cli.js inbox",
     "status": "node --no-warnings src/cli.js status",
-    "start": "node --no-warnings src/cli.js daemon"
+    "replies": "node --no-warnings src/cli.js replies",
+    "cost": "node --no-warnings src/cli.js cost",
+    "sheets": "node --no-warnings src/cli.js sheets",
+    "start": "node --no-warnings src/cli.js daemon",
+    "service": "node --no-warnings src/cli.js service",
+    "sn-replies": "node --no-warnings src/sn-replies.js",
+    "test": "node --no-warnings test/run.js"
   },
-  "engines": { "node": ">=22.5" },
-  "dependencies": { "playwright-core": "^1.50.0" }
+  "engines": {
+    "node": ">=22.5"
+  },
+  "dependencies": {
+    "playwright-core": "^1.50.0"
+  }
 }

@@ -1,16 +1,33 @@
 {
   "MORELOGIN_API": "http://127.0.0.1:40000",
+  "HEADLESS": true,
   "DEFAULT_TIMEZONE": "America/New_York",
   "SEND_HOURS": [9, 18],
   "WORK_DAYS": [1, 2, 3, 4, 5],
-  "MAX_CONNECTS_PER_DAY": 20,
-  "MAX_MESSAGES_PER_DAY": 40,
-  "MAX_ACTIONS_PER_RUN": 15,
+  "MAX_ACTIONS_PER_RUN": 12,
   "ACTION_GAP_SECONDS": [60, 180],
   "THREAD_GAP_SECONDS": [5, 15],
-  "INBOX_CHECK_MINUTES": 15,
+  "INBOX_CHECK_MINUTES": 20,
   "ACCEPT_CHECK_HOURS": 6,
   "WITHDRAW_AFTER_DAYS": 21,
-  "MIN_REPLY_DELAY_MINUTES": 5,
-  "DELAY_JITTER_HOURS": 3
+  "DELAY_JITTER_HOURS": 3,
+  "SEATS_REFRESH_HOURS": 12,
+
+  "DEFAULT_STAGE": "monitoring",
+  "STAGES": {
+    "warmup":     { "connects": 5,  "connects_ramp_per_day": 1, "connects_max": 15, "weekly_connects": 50,  "messages": 10, "inmails": 3 },
+    "monitoring": { "connects": 10, "weekly_connects": 70,  "messages": 25, "inmails": 10 },
+    "active":     { "connects": 20, "weekly_connects": 100, "messages": 40, "inmails": 20 },
+    "paused":     { "connects": 0,  "weekly_connects": 0,   "messages": 0,  "inmails": 0 }
+  },
+  "DAILY_VARIANCE": 0.2,
+  "QUIET_DAY_CHANCE": 0.08,
+  "MAX_PENDING_INVITES": 700,
+  "LIMIT_PAUSE_DAYS": 7,
+  "BROWSE_FEED_CHANCE": 0.5,
+
+  "AI_MODEL": "claude-haiku-4-5-20251001",
+  "AI_PRICES_PER_MTOK": {
+    "claude-haiku-4-5-20251001": { "input": 1, "output": 5 }
+  }
 }

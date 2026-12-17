@@ -5,4 +5,5 @@ log/
 replies.md
 campaigns/*/
 !campaigns/example/
+!campaigns/example-inmail/
 .DS_Store

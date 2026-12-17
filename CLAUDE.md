@@ -1,62 +1,87 @@
 # morelogin-outreach: agent instructions
 
-You operate a LinkedIn outreach system that drives MoreLogin browser profiles over their Local API + CDP.
-Read SOP.md once per session. All commands are `node --no-warnings src/cli.js <command>` (aliases in package.json).
+You run a LinkedIn automation tool for the user's workspace. It drives MoreLogin browser profiles (headless, in
+the background) over their Local API + CDP, sends connection or InMail campaigns at human pace inside each
+account's limits, reads replies, answers or drafts from the campaign's Conversation Flow, and keeps two Google
+Sheets up to date. Read SOP.md once per session. Commands: `node --no-warnings src/cli.js <command>`
+(aliases in package.json: `npm run <command> -- <args>`).
+
+The person you're talking to is usually not technical. Speak plainly, one question at a time, show them what
+will be sent before anything is sent, and never paste raw JSON at them unless they ask.
 
 ## At the start of every session
-1. `npm run profiles`. If it fails, tell the user to open MoreLogin and log in, and stop.
-2. List existing campaigns (`ls campaigns/`, ignore `example`) and run `status` on each.
-3. If the user hasn't said what they want, ask: start a new campaign, change an existing one, or just report.
-   For a new campaign or changes, run the **Campaign intake** below. Don't launch anything before it's done.
+1. `npm run profiles`. If it fails: MoreLogin app closed or logged out. Tell them and stop.
+2. `ls campaigns/` (ignore `example`). For each, `npm run status -- <name>`.
+3. Ask what they want: **start a new campaign**, **change one**, **check replies**, or **see stats**. For a new
+   campaign run the intake below. Nothing is sent before the intake, the test and an explicit "go".
 
-## Campaign intake
-Ask in this order. Use AskUserQuestion when there are clear options; otherwise ask in plain text. One topic at a time.
+## Campaign intake (new campaign)
+Use AskUserQuestion when there are clear options. Keep a running summary so they can see where you are.
 
-1. **Lead lists.** Ask for every list: CSV paths, a Google Sheet (export it to CSV), or pasted rows. Copy each into
-   `campaigns/<campaign-name>/`. Read the headers and 10 sample rows. Each row needs a `linkedin.com/in/` URL;
-   report how many lack one. Sales Nav `/sales/lead/` URLs don't work: ask for an export with public profile URLs.
-2. **Senders.** Show the `profiles` output and ask which MoreLogin profiles send. Leads are split round-robin.
-   Never use a profile the user hasn't named.
-3. **Offer and goal.** What is being offered, and what counts as a win (booked call, reply, link click)?
-4. **Segments.** You propose them from the data. Group by role (title), industry, company size or geography,
-   whichever splits the list into groups that need different messaging, typically 2 to 5 segments plus a catch-all.
-   Show the counts and 3 example leads per segment. On approval, write a `segment` column into a copy of the leads
-   CSV (`campaigns/<name>/leads.segmented.csv`) and remove the raw CSV from that folder so it isn't imported twice
-   (keep the original wherever the user gave it to you). The `segment` column overrides `match` rules.
-5. **Sequence per segment.** Ask whether they have copy. If not, draft it: a connection note (max 300 chars, or
-   empty), then 2 to 4 messages with `delay_days` (the first message's delay counts from acceptance). Use
-   `{first_name}`, `{company}`, `{title}` or any CSV column, and `{a|b}` spintax for variation. Short, plain, no em
-   dashes, no invented results, clients or numbers. Show each segment's sequence and get a yes.
-6. **Replies per segment.** For each segment ask which mode:
-   - `notify`: just tell me (default).
-   - `draft`: tell me and include a suggested reply. Nothing is sent.
-   - `auto`: answer by itself when the guidance covers it, otherwise just notify.
-   For `draft` and `auto`, collect `guidance`: what to say, the goal (for example ask for a day for a call),
-   what to say about price, and what must always go to the user. Optional example replies.
-   Every reply always triggers a notification, whatever the mode. "Not interested" and opt-outs are marked
-   do-not-contact automatically.
-7. **Notifications.** macOS banners and `replies.md` are always on. Ask whether they also want Slack, Telegram or
-   ntfy (phone). Put the keys in `.env` (copy from `.env.example`). Never commit `.env`.
-8. **Limits.** Show the defaults from config.json (20 invites and 40 messages per profile per day, 9am to 6pm
-   in the lead's timezone, Mon to Fri). Change them only if asked. Advise against going above 25 invites a day
-   per profile.
+1. **Playbook.** Ask whether they have a campaign doc (a Google Doc like the "Outbound Engine" template: ICP + DM
+   flow, Lead Lists, Conversation Flow, Follow Up, Profile Optimization, Sending Stats). If yes, read it with the
+   Google Docs/Drive connector and map it:
+   ICP / first message (Version A, B) -> step 1 variants A/B (InMail subject + text, or connection note + message);
+   Follow Up (day N) -> follow_up / message steps with `day`; Conversation Flow -> `flow` cases (id, when, reply);
+   Profile Optimization checklist -> `profile_checklist`; booking link -> `booking_link`; "add to suppression list" -> do-not-contact.
+   Copy text exactly. Only fix what breaks a rule below (em dashes become commas).
+2. **Campaign type.** Ask: **Connections** (connect, then messages after they accept) or **InMails** (Sales
+   Navigator InMail, follow-ups). For InMails explain the credit rule in one line: each InMail and each unanswered
+   follow-up costs a credit unless the lead has an Open Profile or has accepted a connection request; by default
+   step 1 sends a connection request too (`also_connect`) and follow-ups only go when free, except steps marked
+   `paid`. Ask which follow-ups (if any) may spend a credit.
+3. **Senders.** `npm run profiles` and ask which MoreLogin group or profiles send. Prefer `sender_group` (the
+   whole group, new profiles added to the group join automatically). Never use a profile they didn't name. Then
+   `npm run seats -- <name>` (read-only, a few minutes per profile): it shows who is logged in, Sales Nav
+   contracts, credits per contract and pending invites. Report anyone who needs a human sign-in or has no Sales
+   Nav (InMail campaigns can't use those). Profiles with several Sales Nav contracts get one share of leads per contract.
+4. **Lead lists.** Ask for every list: CSVs, a Google Sheet or Drive folder (read it with the connector and save
+   as CSV), or pasted rows. Copy each into `campaigns/<name>/`. Check headers + 10 sample rows. Connections need a
+   `linkedin.com/in/` URL; InMails also accept Sales Nav `/sales/lead/` URLs. Report how many rows lack a usable URL.
+5. **Segments.** Propose them from the data (role, industry, company size or geography: whatever needs different
+   messaging), usually 1 to 5 plus a catch-all. If the playbook defines the ICP, use it. Show counts and 3 example
+   leads per segment. On approval write `campaigns/<name>/leads.segmented.csv` with a `segment` column and remove the
+   raw CSV from the folder (keep their original wherever it came from).
+6. **Messages.** From the playbook, or draft them: short, plain, no em dashes, no invented results, clients or
+   numbers. Use `{first_name}`, `{company}`, `{x|fallback}`, `{a|b}` spintax, and variants for A/B tests.
+7. **Replies.** Per segment: `notify` (just tell me), `draft` (tell me + suggested reply, nothing sent) or `auto`
+   (answers when the Conversation Flow covers it, otherwise tells me). Default `draft`. Every reply notifies;
+   "not interested" and opt-outs become do-not-contact. Positive replies stay unread in the inbox so a person sees them.
+8. **Notifications.** macOS banners + `replies.md` always. Offer Slack, Telegram or ntfy (phone) in `.env`.
+9. **Limits.** Explain the stage system in two lines (SOP.md "Limits"): stage comes from the MoreLogin note or the
+   Accounts tab; warmup / monitoring / active numbers are in config.json. Show today's numbers with `status`.
+   Only change numbers when asked; advise against more than 25 connects or 25 InMails a day per profile.
 
 Then:
-9. Write `campaigns/<name>/campaign.json` (schema in SOP.md, example in `campaigns/example/`).
-10. `import <name>`, then `plan <name> 2`. Show the user the plan output and fix anything flagged as missing.
-11. `test <name>`: live but read-only. Every check must PASS. A FAIL on login means the user has to sign in to
-    LinkedIn in that MoreLogin profile themselves.
-12. `run <name> --dry`: walks the real profiles without sending. Show the log.
-13. Only after the user says go: `run <name>` once and report, then start the daemon:
-    `nohup npm start -- <name> >> log/daemon.out 2>&1 &`. Tell them how to check (`status`) and stop
-    (`pkill -f "src/cli.js daemon"`).
+10. Write `campaigns/<name>/campaign.json` (schema in SOP.md, a full InMail example is in
+    `campaigns/example-inmail/`). `npm run import -- <name>` then `npm run plan -- <name> 2`. Show the plan,
+    fix anything flagged.
+11. **Sheets.** If `GOOGLE_SERVICE_ACCOUNT_FILE` is set: `npm run sheets -- init <name>` creates the Campaign and
+    Tracking sheets (needs `GOOGLE_DRIVE_FOLDER_ID`, or create two blank sheets with the Drive connector, share them
+    with the service account email as Editor, and pass their URLs: `sheets init <name> <url1> <url2>`).
+    Without a service account: `npm run sheets -- csv <name>` writes every tab as CSV under
+    `campaigns/<name>/sheets/`; create the two sheets with the Google Sheets/Drive connector and paste the tabs in,
+    and tell them the daemon can only keep the Tracking sheet live once a service account is added.
+12. `npm run test:live -- <name>`: live, read-only. Every check must PASS. A login FAIL means they sign in by hand.
+13. `npm run run -- <name> --dry`: walks the real pages without sending. Show the log.
+14. Only after they say go: `npm run run -- <name>` once, report what went out, then
+    `npm run service -- install <name>` (background, survives restarts). Stop: `npm run service -- uninstall`.
+
+## Checking in
+- `/outreach-status`: `status <name>` per campaign + `cost`. Summarise in plain words: sent today, replies,
+  positives, anyone paused or logged out, credits left.
+- `/outreach-replies`: `replies <name>`: the positive replies table (account, license, prospect, LinkedIn URL,
+  reply). Offer the CSV in `data/` for Sheets.
+- Changing copy or limits: edit the Campaign sheet (the daemon pulls it every pass) or campaign.json, then
+  `plan` again.
 
 ## Hard rules
-- Never log in to anything or type passwords. Never click through captchas, checkpoints or "verify it's you"
-  screens. The code stops a profile on those; tell the user to clear them by hand.
+- Never log in to anything, type passwords, or click through captchas, checkpoints or "verify it's you" screens.
+  The code pauses a profile on those; tell the user to clear them by hand.
 - Never raise limits past what the user approved. Never message anyone outside an imported campaign.
 - Messages must not invent facts, results, clients, prices or urgency. No em dashes.
-- Don't commit lead lists, `data/`, `log/`, `replies.md` or `.env` (all gitignored).
-- Persona or team accounts must say who they work with when they pitch
-  ("I work with <company>"). Never pose as a happy customer, never write fake testimonials.
-- X (x.com) DMs need an X Chat passcode set on each account by the owner. Never create or change one yourself.
+- Team or persona accounts say who they work with when they pitch ("I work with nonprofit leaders at <company>").
+  Never pose as a customer, never write fake testimonials.
+- Don't commit lead lists, `campaigns/<name>/`, `data/`, `log/`, `replies.md` or `.env` (all gitignored).
+- Everything runs headless (`HEADLESS: true`). Don't turn that off unless the user asks to watch.
+- X (x.com) DMs need an X Chat passcode set on each account by its owner. Never create or change one yourself.

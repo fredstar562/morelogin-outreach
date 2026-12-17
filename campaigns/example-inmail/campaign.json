@@ -1,0 +1,36 @@
+{
+  "name": "example-inmail",
+  "type": "inmail",
+  "offer": "We help small nonprofits find funders who fit, based on who those funders have actually funded.",
+  "goal": "a reply, then a 30 minute call",
+  "booking_link": "https://cal.com/your-link/30min",
+  "sender_group": "My Sales Nav group",
+  "default_segment": "executive-directors",
+  "flow": [
+    { "id": "positive", "when": "they reply positive or interested", "reply": "Glad that landed, {first_name}. Easiest next step is 30 minutes so we can show you which funders {company|your team} can actually reach: https://cal.com/your-link/30min" },
+    { "id": "price", "when": "they ask what it costs", "reply": "It depends on the plan, and plans are month-to-month. Easiest to walk through on a quick call: https://cal.com/your-link/30min" },
+    { "id": "send_info", "when": "they ask for more info", "reply": "Of course, here's our site: https://example.org. If it looks useful, my calendar is here: https://cal.com/your-link/30min" },
+    { "id": "not_now", "when": "they say not right now", "reply": "No problem at all. When does your team usually plan funding for the next cycle? Happy to check back then." },
+    { "id": "not_interested", "when": "they say they are not interested", "reply": "Understood, thanks for letting me know." }
+  ],
+  "segments": [
+    {
+      "id": "executive-directors",
+      "who": "Executive Directors at small nonprofits",
+      "match": { "title": ["executive director", "ceo", "founder"] },
+      "sequence": [
+        { "type": "inmail", "also_connect": true, "variants": [
+          { "label": "A", "subject": "Funders who fit {company|your work}", "text": "Hi {first_name},\nI work with nonprofit leaders at Example. We help small nonprofits find funders who fit, based on who those funders have actually funded.\nQuick question: is the bigger challenge for {company|your team} finding funders who fit, or having the time to pursue them?" },
+          { "label": "B", "subject": "Your board and your target funders", "text": "Hi {first_name},\nI work with nonprofit leaders at Example. Do you know which people on your board already have connections to your target funders?" }
+        ] },
+        { "type": "follow_up", "day": 3, "text": "Are you the right person to talk to about funding at {company|your organization}?" },
+        { "type": "follow_up", "day": 9, "text": "Would next week be a better time to look at this?" },
+        { "type": "follow_up", "day": 13, "paid": true, "text": "Happy to show you what a list of funders who have backed work like yours looks like. Worth 30 minutes? https://cal.com/your-link/30min" },
+        { "type": "follow_up", "day": 21, "text": "I'll close the loop here. If finding the right funders becomes a priority, my calendar is open: https://cal.com/your-link/30min" }
+      ],
+      "on_reply": { "mode": "draft" }
+    }
+  ],
+  "accounts": { "Example Profile": { "stage": "warmup" } },
+  "profile_checklist": ["Banner", "Photo", "Headline", "Experience", "About", "Featured", "Open Profile", "Public", "Custom URL", "Contact info", "Connected to owner", "Following company page"]
+}

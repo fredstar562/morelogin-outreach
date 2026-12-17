@@ -2,63 +2,73 @@
 // profile's top card so buttons in "People also viewed" are never clicked.
 const cfg = require('./config');
 const log = require('./log');
-const { goto, humanType, securityCheck, scrollSlowly } = require('./browser');
+const { goto, humanType, securityCheck, scrollSlowly, SecurityStop } = require('./browser');
 const { sleep, rand, sleepRange, norm, slugOf } = require('./util');
 
 class LimitStop extends Error { constructor(m) { super(m); this.name = 'LimitStop'; } }
 const LIMIT_TEXT = /weekly invitation limit|reached the (weekly )?limit|too many (pending )?invitations|you'?re out of invitations/i;
 
+// Signed in = the li_at session cookie exists and /feed/ doesn't bounce to a login page.
 async function checkLoggedIn(page) {
-  await goto(page, 'https://www.linkedin.com/feed/');
-  const me = await page.evaluate(() => {
-    const img = document.querySelector('img.global-nav__me-photo, .global-nav__me img, [data-control-name="identity_welcome_message"]');
-    return { nav: !!document.querySelector('#global-nav, header.global-nav, nav[aria-label="Primary Navigation"]'), name: img ? (img.getAttribute('alt') || '') : '' };
-  });
-  if (!me.nav) throw new Error('LinkedIn feed did not load the signed-in navigation (is this profile logged in to LinkedIn?)');
-  return me;
+  await page.goto('https://www.linkedin.com/feed/', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await sleep(rand(3500, 6000));
+  const cookies = await page.context().cookies('https://www.linkedin.com').catch(() => []);
+  if (!cookies.some(c => c.name === 'li_at') || /\/login|authwall|signup/.test(page.url())) throw new SecurityStop('LinkedIn is logged out on this profile (sign in by hand)');
+  await securityCheck(page);
+  return { name: '' };
 }
 
-// Reads the top card of a profile: { name, degree, headline, location, actions: {connect, more, pending, message, follow} }
+const nameFromTitle = t => String(t || '').replace(/^\(\d+\)\s*/, '').replace(/\s*\|\s*LinkedIn.*$/i, '').trim();
+const esc = s => s.replace(/["\\]/g, '\\$&');
+
+// Reads the top card of a profile: { name, degree, headline, urn, actions: {connect, more, pending, message, follow} }.
+// LinkedIn's 2026 profile has no h1 and hashed class names, so everything is keyed on the person's name
+// (from the page title) and their own member/profile URN.
 async function profileState(page, lead) {
   await goto(page, lead.profile_url);
-  await page.waitForSelector('main h1', { timeout: 30000 });
+  if (/\/in\/unavailable/.test(page.url())) return { name: '', degree: null, actions: {}, unavailable: true };
+  await page.waitForFunction(() => /\|\s*LinkedIn/i.test(document.title) && document.body.innerText.length > 500, null, { timeout: 30000 }).catch(() => {});
   await sleep(rand(1500, 3500));
   return page.evaluate(() => {
-    const h1 = document.querySelector('main h1');
-    const top = h1.closest('section') || document.querySelector('main section');
-    const text = (top.innerText || '').replace(/ /g, ' ');
-    const labels = Array.from(top.querySelectorAll('button, a[role="button"], a[href*="/messaging/compose"], a[href*="/preload/custom-invite"]')).map(b => ({ label: (b.getAttribute('aria-label') || '').trim(), text: (b.innerText || '').trim(), href: b.getAttribute('href') || '' }));
-    const has = re => labels.some(l => re.test(l.label) || re.test(l.text));
-    const deg = (text.match(/·\s*(1st|2nd|3rd\+?)/) || (top.querySelector('.dist-value') || {}).innerText?.match(/(1st|2nd|3rd\+?)/) || [])[1] || null;
-    const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
+    const name = document.title.replace(/^\(\d+\)\s*/, '').replace(/\s*\|\s*LinkedIn.*$/i, '').trim();
+    const html = document.documentElement.innerHTML;
+    const sn = document.querySelector('a[href*="/sales/people/ACoA"]'); // "View in Sales Navigator" carries the person's own id
+    const urn = (sn && (sn.getAttribute('href').match(/people\/(ACoA[A-Za-z0-9_-]+)/) || [])[1]) || (html.match(/urn:li:fsd_profile:(ACoA[A-Za-z0-9_-]+)/) || [])[1] || '';
+    const text = document.body.innerText.replace(/\u00a0/g, ' ');
+    const at = text.indexOf(name);
+    const top = at >= 0 ? text.slice(at, at + 1500) : text.slice(0, 2500);
+    const label = (re) => Array.from(document.querySelectorAll('main button, main a, button, a')).some(b => re.test(b.getAttribute('aria-label') || ''));
+    const nm = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const lines = top.split('\n').map(s => s.trim()).filter(Boolean);
     return {
-      name: h1.innerText.trim(), degree: deg, headline: lines[lines.indexOf(h1.innerText.trim()) + 1] || '',
+      name, urn,
+      degree: (top.match(/·\s*(1st|2nd|3rd\+?)/) || [])[1] || null,
+      headline: lines.find((l, i) => i > 0 && l !== name && !/^·/.test(l)) || '',
       actions: {
-        connect: labels.some(l => /^Invite .+ to connect$/i.test(l.label) || /^Connect$/i.test(l.text) || /custom-invite/.test(l.href)),
-        pending: has(/^Pending\b|withdraw invitation/i),
-        message: labels.some(l => /^Message\b/i.test(l.label) || /^Message$/i.test(l.text) || /messaging\/compose/.test(l.href)),
-        more: has(/^More( actions)?$/i),
-        follow: has(/^Follow\b/i),
+        connect: label(new RegExp(`^Invite ${nm} to connect$`, 'i')),
+        pending: label(new RegExp(`^Pending.*${nm}|withdraw.*${nm}`, 'i')) || /\nPending\n/.test(top),
+        message: !!(urn && document.querySelector(`a[href*="/messaging/compose/"][href*="${urn}"]`)) || label(new RegExp(`^Message ${nm}`, 'i')),
+        more: !!document.querySelector('main button[aria-label="More"], main button[aria-label="More actions"]'),
+        follow: label(new RegExp(`^Follow ${nm}`, 'i')),
       },
     };
   });
 }
 
-const topCard = page => page.locator('main section').filter({ has: page.locator('h1') }).first();
-
-async function clickConnect(page) {
-  const top = topCard(page);
-  const direct = top.locator('button[aria-label^="Invite"][aria-label$="to connect"], a[href*="/preload/custom-invite"]').first();
+async function clickConnect(page, name) {
+  const direct = page.locator(`[aria-label="Invite ${esc(name)} to connect"]`).first();
   if (await direct.count() && await direct.isVisible().catch(() => false)) { await direct.click(); return true; }
-  const plain = top.getByRole('button', { name: /^Connect$/ }).first();
-  if (await plain.count() && await plain.isVisible().catch(() => false)) { await plain.click(); return true; }
-  const more = top.locator('button[aria-label="More actions"], button[aria-label="More"]').first();
-  if (!(await more.count())) return false;
-  await more.click(); await sleep(rand(800, 1600));
-  const item = page.locator('.artdeco-dropdown__content--is-open [aria-label^="Invite"][aria-label$="to connect"], [role="menu"] [aria-label^="Invite"][aria-label$="to connect"], .artdeco-dropdown__content--is-open div[role="button"]:has-text("Connect")').first();
-  if (!(await item.count())) { await page.keyboard.press('Escape'); return false; }
-  await item.click();
-  return true;
+  // Connect hidden under "More" on profiles that lead with Follow
+  const mores = page.locator('main button[aria-label="More"], main button[aria-label="More actions"]');
+  for (let i = 0; i < Math.min(await mores.count(), 2); i++) {
+    const more = mores.nth(i);
+    if (!(await more.isVisible().catch(() => false))) continue;
+    await more.click(); await sleep(rand(800, 1600));
+    const item = page.locator(`[aria-label="Invite ${esc(name)} to connect"]:visible, [role="menu"] :text-is("Connect"):visible`).first();
+    if (await item.count()) { await item.click(); return true; }
+    await page.keyboard.press('Escape'); await sleep(rand(400, 900));
+  }
+  return false;
 }
 
 // Sends a connection request (with note when given). Returns { ok, reason, noteSent }.
@@ -67,9 +77,16 @@ async function sendInvite(page, lead, note) {
   if (st.degree === '1st') return { ok: false, reason: 'already connected', connected: true };
   if (st.actions.pending) return { ok: false, reason: 'invite already pending', pending: true };
   if (cfg.DRY_RUN) return { ok: true, reason: 'dry run', noteSent: !!note };
-  if (!(await clickConnect(page))) return { ok: false, reason: 'no Connect button on the profile' };
+  if (!(await clickConnect(page, st.name))) return { ok: false, reason: 'no Connect button on the profile' };
   const modal = page.locator('div[role="dialog"]').last();
-  await modal.waitFor({ state: 'visible', timeout: 15000 });
+  const opened = await modal.waitFor({ state: 'visible', timeout: 15000 }).then(() => true).catch(() => false);
+  if (!opened) { // some layouts send straight away without a dialog: confirm it went pending
+    await sleep(rand(2000, 3500));
+    const body = await page.evaluate(() => document.body.innerText.slice(0, 6000)).catch(() => '');
+    if (LIMIT_TEXT.test(body)) throw new LimitStop('LinkedIn weekly invitation limit reached');
+    const again = await profileState(page, lead);
+    return again.actions.pending ? { ok: true, noteSent: false } : { ok: false, reason: 'clicked Connect but no dialog and not pending' };
+  }
   await sleep(rand(1000, 2000));
   const mtext = await modal.innerText().catch(() => '');
   if (LIMIT_TEXT.test(mtext)) throw new LimitStop('LinkedIn weekly invitation limit reached');
@@ -123,7 +140,8 @@ async function sendMessage(page, lead, text) {
   const st = await profileState(page, lead);
   if (!st.actions.message) return { ok: false, reason: 'no Message button (not connected?)', notConnected: true };
   if (st.degree && st.degree !== '1st') return { ok: false, reason: `not connected yet (${st.degree})`, notConnected: true };
-  await topCard(page).locator('button[aria-label^="Message"], a[href*="/messaging/compose"]').first().click();
+  const msgBtn = st.urn ? page.locator(`a[href*="/messaging/compose/"][href*="${st.urn}"]`).first() : page.locator(`[aria-label^="Message ${esc(st.name)}"]`).first();
+  await msgBtn.click();
   await sleep(rand(2500, 4000));
   await securityCheck(page);
   const bubble = '.msg-overlay-conversation-bubble--is-active, .msg-overlay-conversation-bubble:last-of-type';
@@ -202,4 +220,23 @@ async function recentConnections(page) {
   return new Set(hrefs.map(slugOf).filter(Boolean));
 }
 
-module.exports = { LimitStop, checkLoggedIn, profileState, sendInvite, sendMessage, unreadThreads, openThread, replyInOpenThread, recentConnections, sleepRange };
+// Sent invitations still pending (LinkedIn starts refusing new ones somewhere past ~1000).
+async function pendingInvites(page) {
+  await goto(page, 'https://www.linkedin.com/mynetwork/invitation-manager/sent/');
+  const t = await page.evaluate(() => document.body.innerText).catch(() => '');
+  const m = t.match(/People\s*\(?([\d,]+)\)?/);
+  return m ? +m[1].replace(/,/g, '') : null;
+}
+
+// A short, ordinary look at the feed before working, like a person opening LinkedIn.
+async function browseFeed(page, seconds = [25, 70]) {
+  if (!/\/feed\//.test(page.url())) await goto(page, 'https://www.linkedin.com/feed/');
+  const end = Date.now() + rand(...seconds) * 1000;
+  while (Date.now() < end) {
+    // scroll from inside the page: Playwright's mouse.wheel waits for an animation frame, which never comes in a background headless tab
+    await page.evaluate(dy => window.scrollBy({ top: dy, behavior: 'smooth' }), Math.round(rand(250, 700))).catch(() => {});
+    await sleep(rand(2500, 7000));
+  }
+}
+
+module.exports = { pendingInvites, browseFeed, nameFromTitle, LimitStop, checkLoggedIn, profileState, sendInvite, sendMessage, unreadThreads, openThread, replyInOpenThread, recentConnections, sleepRange };

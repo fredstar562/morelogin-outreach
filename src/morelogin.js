@@ -38,15 +38,17 @@ const status = envId => api('/api/env/status', { envId });
 // Returns the CDP debug port for a profile, starting it if needed.
 async function open(envId) {
   const st = await status(envId);
-  if (st.localStatus === 'running' && st.debugPort) return { debugPort: st.debugPort, started: false };
+  if (st.localStatus === 'running' && st.debugPort && await portAlive(st.debugPort)) return { debugPort: st.debugPort, started: false };
   log.info('starting MoreLogin profile', envId);
-  const started = await api('/api/env/start', { envId });
+  const started = await api('/api/env/start', { envId, ...(cfg.HEADLESS ? { isHeadless: true } : {}) }); // headless: no window on screen
   let port = started && started.debugPort;
   for (let i = 0; i < 40 && !port; i++) { await sleep(2000); const s = await status(envId); if (s.localStatus === 'running' && s.debugPort) port = s.debugPort; }
   if (!port) throw new Error('profile started but no debugPort reported');
   await sleep(5000);
   return { debugPort: port, started: true };
 }
+// MoreLogin sometimes reports a stale debugPort for a stopped profile: only trust a port that answers.
+const portAlive = port => fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(3000) }).then(r => r.ok).catch(() => false);
 const close = envId => api('/api/env/close', { envId });
 
 module.exports = { api, listProfiles, resolveProfile, status, open, close };
