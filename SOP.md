@@ -75,7 +75,7 @@ Every other column is kept and can be used as a `{placeholder}` in messages. The
 {
   "name": "q1-agencies",
   "offer": "One line on what you're offering (the reply writer reads this)",
-  "senders": ["Freddie", "Profile 2"],        // MoreLogin profile names or ids; leads are split round-robin
+  "senders": ["Profile 1", "Profile 2"],        // MoreLogin profile names or ids; leads are split round-robin
   "default_segment": "everyone-else",         // where leads matching no rule go (omit to skip them)
   "segments": [
     {
