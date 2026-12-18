@@ -16,6 +16,9 @@ const { render, segmentOf, stepContent } = require('./campaign');
 const { localHour } = require('./timezone');
 const { sleep, rand, sleepRange, nameKey, norm } = require('./util');
 
+class Stalled extends Error { constructor(m) { super(m); this.name = 'Stalled'; } }
+// Never let one stuck page hold a profile forever: the step (or the whole pass) is abandoned and the browser closed.
+const within = (p, ms, what) => { let t; return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Stalled(`${what} took over ${Math.round(ms / 60e3)} min`)), ms); })]).finally(() => clearTimeout(t)); };
 const iso = (ms = 0) => new Date(Date.now() + ms).toISOString();
 const jitter = () => rand(0, cfg.DELAY_JITTER_HOURS) * 36e5;
 function inWindow(tz) {
@@ -172,6 +175,7 @@ async function doSalesNav(page, campaign, lead, seg, step, text, sender, contrac
   const r = await sn.sendFromLeadPage(page, { subject, text, allowCredit });
   if (r.credits != null) { ctx.credits = r.credits; db.upsertSeat(sender.id, contract, { credits: r.credits }); }
   if (!r.ok) {
+    if (r.unreachable) { db.update(lead.id, { state: 'skipped', error: r.reason, next_at: null }); summary.skipped++; log.info(`${lead.name}: ${r.reason}, skipped`); return; }
     if (/no InMail credits/.test(r.reason)) { ctx.credits = 0; ctx.full = true; db.upsertSeat(sender.id, contract, { credits: 0 }); return; }
     if (r.cost === 'credit' && !allowCredit) { // follow-up would cost a credit and this step doesn't allow it: skip the step
       db.event(lead.id, sender.id, 'skipped_paid', text, contract); log.info(`${lead.name}: step ${lead.step + 1} skipped (would use a credit)`);
@@ -219,12 +223,14 @@ async function doSteps(page, campaign, sender, summary, { contract, ctx = {} } =
     if (summary.actions > 0) await sleepRange(cfg.ACTION_GAP_SECONDS, log, 'between actions');
     summary.actions++;
     try {
-      if (step.type === 'connect') await doInvite(page, lead, seg, text, sender, summary);
-      else if (viaLinkedIn) await doMessage(page, campaign, lead, seg, text, sender, summary);
-      else await doSalesNav(page, campaign, lead, seg, step, text, sender, contract, summary, ctx, subj.text);
+      const act = step.type === 'connect' ? doInvite(page, lead, seg, text, sender, summary)
+        : viaLinkedIn ? doMessage(page, campaign, lead, seg, text, sender, summary)
+        : doSalesNav(page, campaign, lead, seg, step, text, sender, contract, summary, ctx, subj.text);
+      await within(act, 5 * 60e3, `${lead.name}: ${step.type}`);
     } catch (e) {
       if (e instanceof SecurityStop || e instanceof li.LimitStop || e instanceof sn.NoSalesNav) throw e;
       db.update(lead.id, { error: String(e.message).slice(0, 200), next_at: iso(864e5) });
+      if (e instanceof Stalled) throw e; // the page is in an unknown state: end this profile's pass
       log.warn(`${lead.name}: ${e.message}`);
     }
   }
@@ -257,7 +263,7 @@ async function runSender(campaign, sender, { inboxOnly = false } = {}) {
   const isInmail = campaign.type === 'inmail';
   const needsConnect = steps.some(s => s.type === 'connect' || s.also_connect);
   let b;
-  try {
+  const pass = async () => {
     b = await connect(sender.id);
     await li.checkLoggedIn(b.page);
     if (!inboxOnly && Math.random() < cfg.BROWSE_FEED_CHANCE) await li.browseFeed(b.page);
@@ -279,13 +285,16 @@ async function runSender(campaign, sender, { inboxOnly = false } = {}) {
     }
     if (needsConnect) await checkAccepted(b.page, campaign, sender, summary);
     if (!isInmail && !inboxOnly) await doSteps(b.page, campaign, sender, summary);
+  };
+  try {
+    await within(pass(), 30 * 60e3, `${sender.name} pass`);
   } catch (e) {
     summary.stopped = e.message;
     if (e instanceof li.LimitStop) { limits.pause(sender.id, '', 'weekly invitation limit'); }
     if (e instanceof SecurityStop) { db.upsertSeat(sender.id, '', { logged_in: /logged out|login/.test(e.message) ? 0 : 1 }); limits.pause(sender.id, '', e.message.slice(0, 80), 1); }
     if (e instanceof SecurityStop || e instanceof li.LimitStop || e instanceof sn.NoSalesNav) await notify(`Outreach paused on ${sender.name}`, `${e.message}. Nothing more will be sent from this profile for now. Check it by hand.`);
     log.error(`${sender.name}: ${e.message}`);
-  } finally { if (b) await b.close(); }
+  } finally { if (b) await within(b.close(), 60e3, 'closing the profile').catch(() => {}); }
   return summary;
 }
 

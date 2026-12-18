@@ -93,8 +93,10 @@ async function openComposer(page) {
       credits: m ? +m[2] : null, paid: !!m, free: /Free to Open Profile|free message|Open Profile/i.test(form ? form.innerText : ''),
       noCredits: /(don'?t|do not) have (enough|any) (InMail )?credits|out of InMail credits|0 credits/i.test(t),
       awaiting: /Awaiting reply/i.test(form ? form.closest('section, aside, div').innerText : ''),
+      closed: /can.t send a message because the recipient has disabled|not accepting (InMail|messages)|can.t be messaged/i.test(t),
     };
   }, FORM);
+  if (st.closed) return { cost: 'blocked', reason: 'they do not accept messages', unreachable: true, ...st };
   if (!st.hasForm || !st.box) return { cost: 'blocked', reason: st.noCredits ? 'no InMail credits left' : 'composer did not open', ...st };
   if (st.noCredits) return { cost: 'blocked', reason: 'no InMail credits left', ...st };
   return { cost: st.paid ? 'credit' : 'free', ...st };
@@ -111,7 +113,7 @@ async function closeComposer(page) {
 // allowCredit=false refuses anything that costs a credit. Returns { ok, cost, reason, credits }.
 async function sendFromLeadPage(page, { subject, text, allowCredit }) {
   const c = await openComposer(page);
-  if (c.cost === 'blocked') { await closeComposer(page); return { ok: false, cost: c.cost, reason: c.reason }; }
+  if (c.cost === 'blocked') { await closeComposer(page); return { ok: false, cost: c.cost, reason: c.reason, unreachable: !!c.unreachable }; }
   if (c.cost === 'credit' && !allowCredit) { await closeComposer(page); return { ok: false, cost: 'credit', reason: 'would use an InMail credit', credits: c.credits }; }
   if (cfg.DRY_RUN) { await closeComposer(page); return { ok: true, cost: c.cost, credits: c.credits, reason: 'dry run' }; }
   if (c.subject) {

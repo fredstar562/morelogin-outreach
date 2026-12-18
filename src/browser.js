@@ -24,6 +24,14 @@ async function connect(envId) {
   for (let i = 0; i < 100 && !page; i++) { await sleep(150); page = ctx.pages().find(p => !before.has(p)); }
   if (!page) throw new Error('could not attach to the new tab');
   page.setDefaultTimeout(30000);
+  // Chrome freezes background tabs after a while (scripts then never return). Keep ours active and "focused"
+  // without raising any window.
+  const ps = await ctx.newCDPSession(page);
+  await ps.send('Page.setWebLifecycleState', { state: 'active' }).catch(() => {});
+  await ps.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+  // "Leave this page?" prompts (e.g. after closing the Sales Nav composer) block every script on the page until
+  // answered, so accept those; dismiss any other dialog.
+  page.on('dialog', d => (d.type() === 'beforeunload' ? d.accept() : d.dismiss()).catch(() => {}));
   log.info('attached to profile', { envId, debugPort });
   const close = async () => {
     try { await cdp.send('Target.closeTarget', { targetId }); } catch {}

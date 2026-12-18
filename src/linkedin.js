@@ -40,13 +40,13 @@ async function profileState(page, lead) {
     const label = (re) => Array.from(document.querySelectorAll('main button, main a, button, a')).some(b => re.test(b.getAttribute('aria-label') || ''));
     const nm = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const lines = top.split('\n').map(s => s.trim()).filter(Boolean);
+    const degree = (top.match(/·\s*(1st|2nd|3rd\+?)/) || [])[1] || null;
     return {
-      name, urn,
-      degree: (top.match(/·\s*(1st|2nd|3rd\+?)/) || [])[1] || null,
+      name, urn, degree,
       headline: lines.find((l, i) => i > 0 && l !== name && !/^·/.test(l)) || '',
       actions: {
         connect: label(new RegExp(`^Invite ${nm} to connect$`, 'i')),
-        pending: label(new RegExp(`^Pending.*${nm}|withdraw.*${nm}`, 'i')) || /\nPending\n/.test(top),
+        pending: degree !== '1st' && (label(new RegExp(`^Pending.*${nm}|withdraw.*${nm}`, 'i')) || /\nPending\n/.test(top)),
         message: !!(urn && document.querySelector(`a[href*="/messaging/compose/"][href*="${urn}"]`)) || label(new RegExp(`^Message ${nm}`, 'i')),
         more: !!document.querySelector('main button[aria-label="More"], main button[aria-label="More actions"]'),
         follow: label(new RegExp(`^Follow ${nm}`, 'i')),
